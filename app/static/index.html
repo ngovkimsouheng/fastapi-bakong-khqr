@@ -1,0 +1,198 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Stripe 3D Secure Demo</title>
+
+    <script src="https://js.stripe.com/v3/"></script>
+
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f4f6f8;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+        }
+
+        .container {
+            background: white;
+            width: 420px;
+            max-width: calc(100% - 40px);
+            padding: 28px;
+            border-radius: 12px;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.08);
+        }
+
+        h2 {
+            margin-top: 0;
+        }
+
+        #payment-element {
+            margin: 24px 0;
+        }
+
+        button {
+            width: 100%;
+            padding: 13px;
+            border: none;
+            border-radius: 6px;
+            background: #635bff;
+            color: white;
+            font-size: 16px;
+            cursor: pointer;
+        }
+
+        button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        #message {
+            margin-top: 16px;
+            font-size: 14px;
+            overflow-wrap: anywhere;
+        }
+    </style>
+</head>
+
+<body>
+<div class="container">
+    <h2>Stripe Payment</h2>
+
+    <p>Amount: <strong>$20.00 USD</strong></p>
+
+    <form id="payment-form">
+        <div id="payment-element"></div>
+
+        <button id="submit-button" disabled>
+            Loading...
+        </button>
+    </form>
+
+    <div id="message"></div>
+</div>
+
+<script>
+    let stripe;
+    let elements;
+
+    const form = document.getElementById("payment-form");
+    const button = document.getElementById("submit-button");
+    const message = document.getElementById("message");
+
+    async function initializePayment() {
+        try {
+            // 1. Get Stripe Publishable Key
+            const configResponse = await fetch(
+                "/api/payments/stripe/config"
+            );
+
+            if (!configResponse.ok) {
+                throw new Error("Could not load Stripe configuration.");
+            }
+
+            const config = await configResponse.json();
+
+            stripe = Stripe(config.publishable_key);
+
+            // 2. Create PaymentIntent through FastAPI
+            const paymentResponse = await fetch(
+                "/api/payments/stripe/create",
+                {
+                    method: "POST",
+                    headers: {
+                        "Content-Type": "application/json"
+                    },
+                    body: JSON.stringify({
+                        amount: 2000,
+                        currency: "usd"
+                    })
+                }
+            );
+
+            if (!paymentResponse.ok) {
+                const errorData = await paymentResponse.json();
+                throw new Error(
+                    errorData.detail || "Could not create PaymentIntent."
+                );
+            }
+
+            const paymentData = await paymentResponse.json();
+
+            // 3. Initialize Stripe Elements
+            elements = stripe.elements({
+                clientSecret: paymentData.client_secret
+            });
+
+            // 4. Create and mount Payment Element
+            const paymentElement = elements.create("payment");
+
+            paymentElement.mount("#payment-element");
+
+            button.disabled = false;
+            button.textContent = "Pay $20.00";
+
+        } catch (error) {
+            message.textContent = error.message;
+            message.style.color = "red";
+        }
+    }
+
+    // 5. Confirm payment
+    form.addEventListener("submit", async (event) => {
+        event.preventDefault();
+
+        if (!stripe || !elements) {
+            return;
+        }
+
+        button.disabled = true;
+        button.textContent = "Processing...";
+        message.textContent = "";
+
+        try {
+            const { error, paymentIntent } =
+                await stripe.confirmPayment({
+                    elements,
+                    confirmParams: {
+                        return_url:
+                            window.location.origin + "/payment-demo"
+                    },
+                    redirect: "if_required"
+                });
+
+            if (error) {
+                message.textContent = error.message;
+                message.style.color = "red";
+                button.disabled = false;
+                button.textContent = "Pay $20.00";
+                return;
+            }
+
+            if (paymentIntent) {
+                message.textContent =
+                    "Payment status: " + paymentIntent.status;
+
+                message.style.color =
+                    paymentIntent.status === "succeeded"
+                        ? "green"
+                        : "orange";
+            }
+
+        } catch (error) {
+            message.textContent = error.message;
+            message.style.color = "red";
+            button.disabled = false;
+            button.textContent = "Pay $20.00";
+        }
+    });
+
+    initializePayment();
+</script>
+</body>
+</html>
